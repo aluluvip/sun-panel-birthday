@@ -8,13 +8,13 @@ import {
   sortBirthdays,
 } from '../utils/birthdayCalc.js';
 import {
-  BIRTHDAYS_CHANGED_EVENT,
   canWriteBirthdays,
   deleteBirthday,
   loadBirthdays,
   mergeSampleBirthdays,
   normalizeBirthdayList,
   saveBirthdays,
+  subscribeBirthdaysChanged,
   upsertBirthday,
 } from '../utils/birthdayStore.js';
 
@@ -64,11 +64,13 @@ export class BirthdayMainPage extends SunPanelPageElement {
     this.toastType = 'info';
     this.confirmTarget = null;
     this._toastTimerId = null;
-    this._onBirthdaysChanged = this._handleExternalChange.bind(this);
+    this._unsubscribeBirthdays = null;
   }
 
   async onInitialized({ customParam } = {}) {
-    window.addEventListener(BIRTHDAYS_CHANGED_EVENT, this._onBirthdaysChanged);
+    this._unsubscribeBirthdays = subscribeBirthdaysChanged((list) => {
+      this._handleExternalChange(list);
+    });
     await this._loadList();
 
     const writable = canWriteBirthdays(this.spCtx);
@@ -83,7 +85,8 @@ export class BirthdayMainPage extends SunPanelPageElement {
   }
 
   onDisconnected() {
-    window.removeEventListener(BIRTHDAYS_CHANGED_EVENT, this._onBirthdaysChanged);
+    this._unsubscribeBirthdays?.();
+    this._unsubscribeBirthdays = null;
     this._clearToastTimer();
     super.onDisconnected?.();
   }
@@ -96,8 +99,7 @@ export class BirthdayMainPage extends SunPanelPageElement {
     this.requestUpdate();
   }
 
-  _handleExternalChange(event) {
-    const list = event?.detail?.list;
+  _handleExternalChange(list) {
     if (Array.isArray(list)) {
       this.birthdays = sortBirthdays(list);
       this.loading = false;

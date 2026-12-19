@@ -1,7 +1,7 @@
 import { SunPanelPageElement } from '@sun-panel/micro-app';
 import { html, css } from 'lit';
 import { ACCENT_THEMES } from '../utils/themes.js';
-import { BIRTHDAYS_CHANGED_EVENT, loadBirthdays } from '../utils/birthdayStore.js';
+import { loadBirthdays, subscribeBirthdaysChanged } from '../utils/birthdayStore.js';
 
 export class BirthdayWidgetConfig extends SunPanelPageElement {
   static properties = {
@@ -28,11 +28,13 @@ export class BirthdayWidgetConfig extends SunPanelPageElement {
     this.highlightDays = 15;
     this.birthdayCount = 0;
     this.saving = false;
-    this._onBirthdaysChanged = this._handleBirthdaysChanged.bind(this);
+    this._unsubscribeBirthdays = null;
   }
 
   onInitialized({ widgetInfo } = {}) {
-    window.addEventListener(BIRTHDAYS_CHANGED_EVENT, this._onBirthdaysChanged);
+    this._unsubscribeBirthdays = subscribeBirthdaysChanged((list) => {
+      this._handleBirthdaysChanged(list);
+    });
     this.widgetInfo = widgetInfo || this.spCtx?.widgetInfo || { id: 0, config: {} };
     const cfg = this.widgetInfo?.config || {};
     this.useSystemBgColor = cfg.useSystemBgColor ?? true;
@@ -46,7 +48,8 @@ export class BirthdayWidgetConfig extends SunPanelPageElement {
   }
 
   onDisconnected() {
-    window.removeEventListener(BIRTHDAYS_CHANGED_EVENT, this._onBirthdaysChanged);
+    this._unsubscribeBirthdays?.();
+    this._unsubscribeBirthdays = null;
     super.onDisconnected?.();
   }
 
@@ -58,8 +61,7 @@ export class BirthdayWidgetConfig extends SunPanelPageElement {
     this.requestUpdate();
   }
 
-  _handleBirthdaysChanged(event) {
-    const list = event?.detail?.list;
+  _handleBirthdaysChanged(list) {
     if (Array.isArray(list)) {
       this.birthdayCount = list.length;
     } else {

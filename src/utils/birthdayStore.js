@@ -1,15 +1,18 @@
 /**
  * 生日数据持久化层
- * 优先使用 Sun-Panel dataNode.user 存储（支持多用户隔离与公开模式只读），
- * 在独立本地预览环境（无 dataNode API）时自动降级到 localStorage。
+ * 优先使用 Sun-Panel 官方 dataNode.user 存储（支持多用户隔离与公开模式只读），
+ * 其次使用官方 localCache.user 缓存接口，无平台 API 时使用内存状态作为预览兜底。
  */
 
 import { SAMPLE_BIRTHDAYS } from './sampleData.js';
 
 const DATA_NODE_NAME = 'birthdays';
 const DATA_KEY_LIST = 'list';
-const LOCAL_STORAGE_KEY = 'sun_panel_luluvip_birthdays_v1';
-export const BIRTHDAYS_CHANGED_EVENT = 'luluvip-birthday:changed';
+const LOCAL_CACHE_KEY = 'birthdays_list_v1';
+
+// 组件间内存事件订阅（不依赖 window 全局事件）
+const changeListeners = new Set();
+let memoryFallbackList = null;
 
 function generateId() {
   return `b_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -52,35 +55,31 @@ function hasDataNodeApi(spCtx) {
   return Boolean(spCtx?.api?.dataNode?.user?.getByKey && spCtx?.api?.dataNode?.user?.setByKey);
 }
 
-function readLocalFallback() {
-  try {
-    const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (raw == null) return null;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeLocalFallback(list) {
-  try {
-    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(list));
-  } catch {
-    // 忽略浏览器存储配额或隐私模式错误
-  }
+function hasLocalCacheApi(spCtx) {
+  return Boolean(spCtx?.api?.localCache?.user?.get && spCtx?.api?.localCache?.user?.set);
 }
 
 /**
- * 通知同页所有组件实例（小部件 / 配置页 / 主页面）即时刷新
+ * 订阅生日列表变更，返回取消订阅函数（在组件 onDisconnected 中调用）
+ */
+export function subscribeBirthdaysChanged(listener) {
+  if (typeof listener !== 'function') return () => {};
+  changeListeners.add(listener);
+  return () => {
+    changeListeners.delete(listener);
+  };
+}
+
+/**
+ * 通知所有已挂载的组件实例（小部件 / 配置页 / 主页面）即时刷新
  */
 export function broadcastBirthdaysChanged(list) {
-  try {
-    window.dispatchEvent(new CustomEvent(BIRTHDAYS_CHANGED_EVENT, {
-      detail: { list },
-    }));
-  } catch {
-    // 忽略
+  for (const listener of changeListeners) {
+    try {
+      listener(list);
+    } catch {
+      // 忽略单个监听回调异常
+    }
   }
 }
 
@@ -94,7 +93,7 @@ export function canWriteBirthdays(spCtx) {
 
 /**
  * 加载生日列表
- * 当数据节点尚未初始化（返回 null/undefined）时，自动提供内置示例数据方便首次预览
+ * 优先级：dataNode.user -> localCache.user -> 内存兜底 -> 内置示例数据
  */
 export async function loadBirthdays(spCtx) {
   let raw = null;
@@ -103,12 +102,21 @@ export async function loadBirthdays(spCtx) {
     try {
       raw = await spCtx.api.dataNode.user.getByKey(DATA_NODE_NAME, DATA_KEY_LIST);
     } catch (err) {
-      // 节点首次为空或读取异常时，回退到本地或测试数据
       console.warn('[luluvip-birthday] dataNode getByKey fallback:', err?.message || err);
       raw = null;
     }
-  } else {
-    raw = readLocalFallback();
+  }
+
+  if (raw == null && hasLocalCacheApi(spCtx)) {
+    try {
+      raw = await spCtx.api.localCache.user.get(LOCAL_CACHE_KEY);
+    } catch {
+      raw = null;
+    }
+  }
+
+  if (raw == null && memoryFallbackList != null) {
+    raw = memoryFallbackList;
   }
 
   // 区分“从未保存过(null/undefined)”和“用户主动清空([])”
@@ -129,15 +137,22 @@ export async function loadBirthdays(spCtx) {
 }
 
 /**
- * 保存生日列表到数据节点并广播刷新
+ * 保存生日列表到数据节点（同步写入官方 localCache 缓存）并广播刷新
  */
 export async function saveBirthdays(spCtx, list) {
   const normalized = normalizeBirthdayList(list);
+  memoryFallbackList = normalized;
 
   if (hasDataNodeApi(spCtx)) {
     await spCtx.api.dataNode.user.setByKey(DATA_NODE_NAME, DATA_KEY_LIST, normalized);
-  } else {
-    writeLocalFallback(normalized);
+  }
+
+  if (hasLocalCacheApi(spCtx)) {
+    try {
+      await spCtx.api.localCache.user.set(LOCAL_CACHE_KEY, normalized, 0);
+    } catch {
+      // 忽略缓存写入异常，以 dataNode 为准
+    }
   }
 
   broadcastBirthdaysChanged(normalized);
@@ -172,7 +187,7 @@ export async function deleteBirthday(spCtx, currentList, id) {
 }
 
 /**
- * 合并载入测试数据（按姓名去重）
+ * 合并载入示例数据（按姓名去重）
  */
 export async function mergeSampleBirthdays(spCtx, currentList) {
   const existingNames = new Set(currentList.map((item) => item.name.trim()));

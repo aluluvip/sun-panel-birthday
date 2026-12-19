@@ -7,9 +7,9 @@ import {
   sortBirthdays,
 } from '../utils/birthdayCalc.js';
 import {
-  BIRTHDAYS_CHANGED_EVENT,
   canWriteBirthdays,
   loadBirthdays,
+  subscribeBirthdaysChanged,
 } from '../utils/birthdayStore.js';
 import { getAccentTheme } from '../utils/themes.js';
 
@@ -27,17 +27,20 @@ export class BirthdayWidget extends SunPanelWidgetElement {
     this.loading = true;
     this.todayTick = Date.now();
     this._midnightTimerId = null;
-    this._onBirthdaysChanged = this._handleBirthdaysChanged.bind(this);
+    this._unsubscribeBirthdays = null;
   }
 
   onInitialized() {
-    window.addEventListener(BIRTHDAYS_CHANGED_EVENT, this._onBirthdaysChanged);
+    this._unsubscribeBirthdays = subscribeBirthdaysChanged((list) => {
+      this._handleBirthdaysChanged(list);
+    });
     this._fetchData();
     this._scheduleMidnightRefresh();
   }
 
   onDisconnected() {
-    window.removeEventListener(BIRTHDAYS_CHANGED_EVENT, this._onBirthdaysChanged);
+    this._unsubscribeBirthdays?.();
+    this._unsubscribeBirthdays = null;
     this._clearMidnightTimer();
     super.onDisconnected?.();
   }
@@ -54,8 +57,7 @@ export class BirthdayWidget extends SunPanelWidgetElement {
     this.requestUpdate();
   }
 
-  _handleBirthdaysChanged(event) {
-    const list = event?.detail?.list;
+  _handleBirthdaysChanged(list) {
     if (Array.isArray(list)) {
       this.birthdays = sortBirthdays(list);
       this.loading = false;

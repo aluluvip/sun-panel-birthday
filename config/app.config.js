@@ -14,7 +14,7 @@ export default {
   // 应用唯一标识（作者标识-应用标识）
   microAppId: 'luluvip-birthday',
   // 应用版本
-  version: '1.0.3',
+  version: '1.0.4',
   // 入口文件
   entry: 'main.js',
   // 图标
